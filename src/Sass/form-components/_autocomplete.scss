@@ -63,6 +63,10 @@
     }
 }
 
+.autocomplete__create {
+    font-weight: 600;
+}
+
 .autocomplete__clear {
     @extend .icon-link;
     position: absolute;

@@ -77,8 +77,8 @@ export default {
             :autosearch="autocomplete_settings.autosearch || false"
             :autosearch_params="autocomplete_settings.autosearch_params || false"
             :autosearch_limit="autocomplete_settings.autosearch_limit || 10"
-            :enable_modal="autocomplete_settings.enable_modal || false"
-            :can_create="autocomplete_settings.can_create || false"
+            :create="autocomplete_settings.create || false"
+            :create_url="autocomplete_settings.create_url || ''"
             v-model="input"
         />
         <button type="submit" @click.prevent="submit" class="btn-clear">

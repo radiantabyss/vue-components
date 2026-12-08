@@ -39,6 +39,11 @@ export default {
             required: false,
             default: '',
         },
+        input_class: {
+            type: String,
+            required: false,
+            default: 'input',
+        },
         min_characters: {
             type: Number,
             required: false,
@@ -92,11 +97,9 @@ export default {
                 return [];
             },
         },
-        modal: {
-            type: Boolean,
-            required: false,
-            default: false,
-        },
+        //offer to create the typed term when nothing matches it exactly.
+        //with domain/url it is posted to create_url (or /{domain}/create) and the new item's id becomes the value.
+        //with local options the term itself becomes the value.
         create: {
             type: Boolean,
             required: false,
@@ -107,15 +110,43 @@ export default {
             required: false,
             default: '',
         },
+        //leaving the input commits what was typed: an exact match is selected, anything else is created
+        //(when create is on) and an emptied input clears the value. so a typed term is never silently dropped.
+        create_on_blur: {
+            type: Boolean,
+            required: false,
+            default: false,
+        },
     },
-    emits: ['update:modelValue', 'select'],
+    emits: ['update:modelValue', 'select', 'create'],
     data() {
         return {
             term: this.text,
+            committed: this.text,
             results: false,
             results_visible: false,
+            creating: false,
             watch: true,
         }
+    },
+    computed: {
+        is_local() {
+            return !this.domain && !this.url;
+        },
+
+        exact_match() {
+            let term = this.term.trim().toLowerCase();
+            if ( !term ) {
+                return false;
+            }
+
+            let pool = this.is_local ? this.options : (this.results || []);
+            return pool.find(result => `${result.text}`.trim().toLowerCase() == term) || false;
+        },
+
+        can_create() {
+            return this.create && this.term.trim() !== '' && !this.exact_match;
+        },
     },
     methods: {
         async search(is_autosearch = false) {
@@ -125,7 +156,7 @@ export default {
                 return;
             }
 
-            if ( !this.domain && !this.url ) {
+            if ( this.is_local ) {
                 return this.searchOptions(is_autosearch);
             }
 
@@ -161,16 +192,19 @@ export default {
             }
         },
 
-        searchOptions(is_autosearch) {
+        //show_all lists every option regardless of the term, e.g. when reopening a filled input
+        searchOptions(is_autosearch, show_all = false) {
+            let term = show_all ? '' : this.term.toLowerCase();
             let results;
 
-            if ( this.term != '' ) {
+            if ( term != '' ) {
                 results = this.options.filter(option => {
-                    return `${option.text}`.toLowerCase().startsWith(this.term.toLowerCase());
+                    return `${option.text}`.toLowerCase().startsWith(term);
                 });
 
+                let starting_values = results.map(result => result.value);
                 let results_containing = this.options.filter(option => {
-                    return `${option.text}`.toLowerCase().includes(this.term.toLowerCase()) && !pluck(results, 'value').includes(option.value);
+                    return `${option.text}`.toLowerCase().includes(term) && !starting_values.includes(option.value);
                 });
 
                 results = results.concat(results_containing);
@@ -179,10 +213,9 @@ export default {
                 results = this.options;
             }
 
-            let selected_values = pluck(this.selected, 'value');
+            let selected_values = this.selected.map(item => typeof item == 'object' ? item.value : item);
             this.results = results.map(result => {
-                result.selected = selected_values.includes(result.value);
-                return result;
+                return { ...result, selected: selected_values.includes(result.value) };
             });
 
             this.results_visible = is_autosearch ? false : true;
@@ -192,35 +225,112 @@ export default {
             }
         },
 
+        open() {
+            if ( this.is_local && this.term.length >= this.min_characters ) {
+                this.searchOptions(false, this.term == this.committed);
+                return;
+            }
+
+            this.results_visible = true;
+        },
+
+        async emitValue(value, result) {
+            this.watch = false;
+
+            this.$emit('update:modelValue', value);
+            this.$emit('select', result);
+
+            await this.$nextTick();
+            this.watch = true;
+        },
+
         async select(result) {
             if ( this.clear_on_select ) {
                 this.term = '';
                 this.results = false;
             }
             else {
-                this.term = result.text;
+                this.term = `${result.text}`;
             }
 
+            this.committed = this.term;
             this.results_visible = false;
-            this.watch = false;
 
-            this.$emit('update:modelValue', result.value);
-            this.$emit('select', result);
-
-            await this.$nextTick();
-            this.watch = true;
+            await this.emitValue(result.value, result);
 
             if ( this.autosearch && this.clear_on_select ) {
                 this.search(true);
             }
         },
 
-        clear() {
+        async createItem() {
+            if ( !this.can_create || this.creating ) {
+                return;
+            }
+
+            this.creating = true;
+            let term = this.term.trim();
+
+            try {
+                let value = term;
+
+                if ( !this.is_local ) {
+                    let data = await Request.post(this.create_url ? this.create_url : `/${this.domain}/create`, {
+                        autocomplete_term: term,
+                    });
+
+                    value = data.item.id;
+                }
+
+                let result = { text: term, value, created: true };
+
+                this.term = this.clear_on_select ? '' : term;
+                this.committed = this.term;
+                this.results = false;
+                this.results_visible = false;
+
+                this.$emit('create', result);
+                await this.emitValue(value, result);
+            }
+            finally {
+                this.creating = false;
+            }
+        },
+
+        //enter picks the exact match, or creates the term
+        enter() {
+            if ( this.exact_match ) {
+                return this.select(this.exact_match);
+            }
+
+            if ( this.can_create ) {
+                return this.createItem();
+            }
+        },
+
+        blur() {
+            if ( !this.create_on_blur || this.term == this.committed ) {
+                return;
+            }
+
+            if ( this.term.trim() == '' ) {
+                return this.reset();
+            }
+
+            return this.enter();
+        },
+
+        async reset() {
             this.term = '';
+            this.committed = '';
             this.results = false;
             this.results_visible = false;
-            this.$emit('update:modelValue', '');
-            this.$emit('select', false);
+
+            await this.emitValue('', false);
+        },
+
+        async clear() {
+            await this.reset();
             this.$refs.input.focus();
 
             if ( this.autosearch ) {
@@ -233,37 +343,26 @@ export default {
         },
 
         async setTerm() {
-            if ( this.modelValue === null || this.modelValue == '' || this.text ) {
-                this.term = '';
+            if ( this.modelValue === null || this.modelValue === '' || this.text ) {
+                this.term = this.text;
+                this.committed = this.term;
                 return;
             }
 
-            if ( !this.url && !this.domain ) {
+            if ( this.is_local ) {
                 let option = this.options.find(option => option.value == this.modelValue);
-                if ( option ) {
-                    this.term = option.text;
-                }
+
+                //a created value isn't among the options until the parent adds it
+                this.term = option ? `${option.text}` : (this.create ? `${this.modelValue}` : '');
+                this.committed = this.term;
                 return;
             }
 
             let data = await Request.get(this.url ? this.url : `/${this.domain}/search`, { id: this.modelValue, limit: 1 });
             if ( data.items.length ) {
                 this.term = data.items[0].text;
+                this.committed = this.term;
             }
-        },
-
-        async submit() {
-            let data = await Request.post(this.create_url ? this.create_url : `/${this.domain}/create`, {
-                autocomplete_term: this.term,
-            });
-
-            this.results = false;
-            this.results_visible = false;
-            this.$emit('update:modelValue', data.item.id);
-            this.$emit('select', {
-                text: this.term,
-                value: data.item.id,
-            });
         },
     },
     async mounted() {
@@ -289,7 +388,9 @@ export default {
         },
 
         options() {
-            this.search(true);
+            if ( this.is_local ) {
+                this.search(!this.results_visible);
+            }
         },
 
         selected() {
@@ -309,40 +410,43 @@ export default {
 
 <template>
 <div class="autocomplete">
-    <input type="text" class="input"
+    <input type="text" :class="input_class"
         :placeholder="this.placeholder || __('Search '+Str.ucwords(this.domain.replace('/', ' ')))"
         v-model="term"
         ref="input"
+        autocomplete="off"
         @input="search(false)"
-        @click="results_visible = true"
+        @click="open"
+        @blur="blur"
+        @keydown.enter.prevent="enter"
+        @keydown.esc="hide"
     />
 
+    <!-- mousedown.prevent keeps focus in the input, so picking a result doesn't blur (and commit) first -->
     <div class="autocomplete__results"
         v-show="results_visible"
         v-closable="{exclude: ['input'], handler: 'hide'}"
-        v-if="results !== false"
+        v-if="results !== false && (results.length || term.trim() !== '')"
+        @mousedown.prevent
     >
-        <template v-if="results.length">
-            <template v-for="result in results" :key="result">
-                <a @click="select(result)" v-if="!result.selected">
-                    {{ result.text }}
-                </a>
-                <div @click="hide" v-else>
-                    {{ result.text }} <sprite id="check" />
-                </div>
-            </template>
+        <template v-for="result in results" :key="result.value">
+            <a @click="select(result)" class="autocomplete__result" v-if="!result.selected">
+                {{ result.text }}
+            </a>
+            <div @click="hide" class="autocomplete__result autocomplete__result--selected" v-else>
+                {{ result.text }} <sprite id="check" />
+            </div>
         </template>
-        <div class="flex items-center" v-else>
+
+        <a @click="createItem" class="autocomplete__result autocomplete__create" v-if="can_create">
+            {{ __('Create') }} "{{ term.trim() }}"
+        </a>
+        <div class="autocomplete__result autocomplete__empty" v-else-if="!results.length">
             <t>No results.</t>
-            <button type="button" @click="submit" class="ml-20 btn btn--tiny btn--auto" v-if="create"><t>Create</t></button>
         </div>
     </div>
 
-    <a @click="Modal.show(modal)" v-if="modal" class="autocomplete__search">
-        <sprite id="search" />
-    </a>
-
-    <a @click="clear" v-show="term" class="autocomplete__clear">
+    <a @mousedown.prevent @click="clear" v-show="term" class="autocomplete__clear">
         <sprite id="x" />
     </a>
 </div>
