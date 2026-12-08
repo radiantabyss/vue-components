@@ -34,7 +34,7 @@ export default {
             return icon;
         },
 
-        url() {
+        to() {
             let query = {...this.$route.query};
             let direction = 'desc';
 
@@ -53,7 +53,11 @@ export default {
 
             query.page = 1;
 
-            return this.$route.path + '?' + new URLSearchParams(query).toString();
+            //an object keeps array params (e.g. categories) as arrays; a URLSearchParams string would join them
+            return {
+                path: this.$route.path,
+                query,
+            };
         },
     },
 }
@@ -61,7 +65,7 @@ export default {
 
 <template>
 <th class="table-sort">
-    <router-link :to="url">
+    <router-link :to="to">
         <span><slot /></span><sprite :id="icon" />
     </router-link>
 </th>
