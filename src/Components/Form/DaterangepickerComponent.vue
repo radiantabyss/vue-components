@@ -7,6 +7,25 @@ export default {
             required: false,
             default: '',
         },
+        //without it the range is applied as soon as its second day is picked
+        apply_button: {
+            type: Boolean,
+            required: false,
+            default: true,
+        },
+        //days before today can't be picked, nor months before this one shown
+        disable_past: {
+            type: Boolean,
+            required: false,
+            default: false,
+        },
+        //the first day of the value stays put and every pick moves the end, for a range that
+        //starts now and only needs its end picked. days before the start can't be picked
+        fixed_start: {
+            type: Boolean,
+            required: false,
+            default: false,
+        },
     },
     emits: ['update:modelValue', 'submit'],
     data() {
@@ -29,6 +48,12 @@ export default {
         }
     },
     computed: {
+        //a range that started before today opens on its own month
+        is_this_month_or_earlier() {
+            return this.year < this.today.getFullYear()
+                || (this.year == this.today.getFullYear() && this.month <= this.today.getMonth());
+        },
+
         years_months() {
             let start_year = this.year;
             let start_month = this.month;
@@ -155,8 +180,20 @@ export default {
             this.year = year;
         },
 
+        isDisabled(day) {
+            if ( this.disable_past && day.date < Str.mysql_date(this.today) ) {
+                return true;
+            }
+
+            return this.fixed_start && this.selection && day.date < this.selection[0].date;
+        },
+
         getCellClass(day) {
             let css_class = '';
+
+            if ( this.isDisabled(day) ) {
+                css_class += ' daterangepicker__cell--disabled';
+            }
 
             if ( !day.is_current_month ) {
                 css_class += ' daterangepicker__cell--other';
@@ -194,11 +231,29 @@ export default {
         },
 
         select(day) {
+            if ( this.isDisabled(day) ) {
+                return;
+            }
+
             this.hovered = null;
+
+            if ( this.fixed_start && this.selection ) {
+                this.selection = [this.selection[0], day];
+
+                if ( !this.apply_button ) {
+                    this.submit();
+                }
+
+                return;
+            }
 
             if ( this.is_selecting ) {
                 this.is_selecting = false;
                 this.selection.push(day);
+
+                if ( !this.apply_button ) {
+                    this.submit();
+                }
             }
             else {
                 this.is_selecting = true;
@@ -207,7 +262,7 @@ export default {
         },
 
         hover(day) {
-            if ( !this.is_selecting ) {
+            if ( !this.is_selecting || this.isDisabled(day) ) {
                 return;
             }
 
@@ -220,6 +275,11 @@ export default {
             if ( !this.selection || this.selection.length != 2 ) {
                 this.watch = true;
                 return;
+            }
+
+            //the end can be picked before the start
+            if ( this.selection[1].date < this.selection[0].date ) {
+                this.selection.reverse();
             }
 
             this.value = `${this.selection[0].date}:${this.selection[1].date}`;
@@ -248,11 +308,11 @@ export default {
 </script>
 
 <template>
-<div class="daterangepicker" v-if="year">
-    <a @click="changeMonth('prev')" class="daterangepicker__prev icon-link"><sprite id="arrow-left" /></a>
+<div class="daterangepicker" :class="apply_button ? '' : 'daterangepicker--no-footer'" v-if="year">
+    <a @click="changeMonth('prev')" class="daterangepicker__prev icon-link" v-if="!disable_past || !is_this_month_or_earlier"><sprite id="arrow-left" /></a>
     <a @click="changeMonth('next')" class="daterangepicker__next icon-link"><sprite id="arrow-right" /></a>
 
-    <div v-for="year_month in years_months" :key="`${year_month.year}_${year_month.month}`">
+    <div class="daterangepicker__month" v-for="year_month in years_months" :key="`${year_month.year}_${year_month.month}`">
         <div class="daterangepicker__header">
             <div>
                 {{ months_text[year_month.month] }}
@@ -278,7 +338,7 @@ export default {
         </div>
     </div>
 
-    <div class="daterangepicker__footer">
+    <div class="daterangepicker__footer" v-if="apply_button">
         <a @click="submit" class="btn btn--small btn--auto"><sprite id="success" class="relative top-1" /><t> Apply</t></a>
     </div>
 </div>

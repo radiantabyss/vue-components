@@ -19,6 +19,10 @@
     }
 }
 
+.daterangepicker--no-footer {
+    padding-bottom: 3px;
+}
+
 .daterangepicker__prev,
 .daterangepicker__next {
     flex: 0 0 auto;
@@ -111,6 +115,12 @@
     @include theme() {
         background: darken($primary--dark, 15%);
     }
+}
+
+.daterangepicker__cell--disabled {
+    opacity: .3;
+    cursor: default;
+    pointer-events: none;
 }
 
 .daterangepicker__cell--other {
